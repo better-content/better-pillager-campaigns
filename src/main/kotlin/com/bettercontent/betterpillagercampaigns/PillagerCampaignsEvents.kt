@@ -49,7 +49,7 @@ object PillagerCampaignsEvents {
         if (PillagerCampaignsConfig.disableVanillaPatrolSpawning.get()) {
             event.server.gameRules.getRule(GameRules.RULE_DO_PATROL_SPAWNING).set(false, event.server)
         }
-        PillagerWorldData.get(event.server).attach(InvasionRoster.runtimeSpec())
+        PillagerWorldData.get(event.server).attach(InvasionRoster.runtimeSpec(), event.server.overworld())
         nextStrategicRouteAttempt.clear()
         VirtualCampaignRouting.clear()
     }

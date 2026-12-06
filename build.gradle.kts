@@ -46,6 +46,17 @@ kotlin {
 // Nonshipping source fixture identity, never a gameplay/diagnostic correlation ID.
 val nativeGameTestDirectory = layout.buildDirectory.dir("gametest/${UUID.randomUUID()}").get().asFile
 
+// Opt-in, nonshipping normal-world regression. A seed never selects an existing save.
+val probeSeed = providers.gradleProperty("campaignTestSeed").orNull?.toLong()
+val probeKind = providers.gradleProperty("campaignTestKind").getOrElse("assault")
+val probeDirectory = layout.buildDirectory.dir("seed-probe/${UUID.randomUUID()}").get().asFile
+val probeSources = probeSeed?.let {
+    sourceSets.create("seedProbe") {
+        java.srcDir("harness/seed-probe")
+        compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+    }
+}
+
 minecraft {
     mappings("official", minecraftVersion)
     copyIdeResources = true
@@ -56,10 +67,12 @@ minecraft {
             property("forge.logging.markers", "REGISTRIES")
             property("forge.logging.console.level", "info")
             property("forge.enabledGameTestNamespaces", "$modId,minecraft")
+            val probe = probeSources.takeIf { name == "server" }
             mods {
                 create(modId) {
                     source(sourceSets.main.get())
                     source(coreMainSourceSet)
+                    if (probe != null) source(probe)
                 }
             }
         }
@@ -69,8 +82,9 @@ minecraft {
             property("mixin.env.refMapRemappingFile", file("build/createSrgToMcp/output.srg").absolutePath)
         }
         create("server") {
-            workingDirectory(project.file("run/campaign-harness-server"))
-            property("better_pillager_campaigns.harness", "true")
+            workingDirectory(if (probeSeed == null) project.file("run/campaign-harness-server") else probeDirectory)
+            if (probeSeed == null) property("better_pillager_campaigns.harness", "true")
+            else property("probe.kind", probeKind)
             property("mixin.env.remapRefMap", "true")
             property("mixin.env.refMapRemappingFile", file("build/createSrgToMcp/output.srg").absolutePath)
             arg("--nogui")
@@ -230,8 +244,26 @@ tasks.withType<JavaExec>().configureEach {
         dependsOn(cleanGameTestWorld, syncGameTestStructures)
     }
     if (name == "runServer") {
-        dependsOn(prepareCampaignHarness)
-        standardInput = System.`in`
+        if (probeSources == null) {
+            dependsOn(prepareCampaignHarness)
+            standardInput = System.`in`
+        } else {
+            dependsOn(probeSources.classesTaskName)
+            doFirst {
+                require(probeKind in setOf("assault", "scout"))
+                require(providers.gradleProperty("acceptMinecraftEula").orNull == "true")
+                check(!probeDirectory.resolve("world").exists())
+                probeDirectory.mkdirs()
+                probeDirectory.resolve("eula.txt").writeText("eula=true\n")
+                probeDirectory.resolve("server.properties").writeText("level-seed=$probeSeed\nlevel-type=minecraft:normal\nserver-ip=127.0.0.1\nserver-port=0\nonline-mode=false\nview-distance=10\nsimulation-distance=10\n")
+                logger.lifecycle("Campaign seed probe: $probeDirectory")
+            }
+            doLast {
+                check(probeDirectory.resolve("result.txt").readText().startsWith("PASS seed=$probeSeed kind=$probeKind ")) {
+                    "Campaign did not materialize: $probeDirectory"
+                }
+            }
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 package com.bettercontent.betterpillagercampaigns.data
 
 import com.bettercontent.betterpillagercampaigns.PillagerCampaignsMod
+import com.bettercontent.betterpillagercampaigns.system.CampaignDeparture
+import net.minecraft.server.level.ServerLevel
 import com.bettercontent.betterpillagercampaigns.core.DirectorFrame
 import com.bettercontent.betterpillagercampaigns.core.DirectorSnapshot
 import com.bettercontent.betterpillagercampaigns.core.DirectorTransition
@@ -28,9 +30,11 @@ class PillagerWorldData private constructor(private var restored: DirectorSnapsh
         return result
     }
 
-    fun attach(spec: InvasionRuntimeSpec) {
+    fun attach(spec: InvasionRuntimeSpec, level: ServerLevel) {
         if (engine == null) {
-            engine = InvasionDirector.restore(restored, spec)
+            engine = InvasionDirector.restore(restored, spec) { target, proposed ->
+                CampaignDeparture.select(level, target, proposed, spec.rules.approachMaximumBlocks)
+            }
             runtimeRevision = spec.revision
         }
     }

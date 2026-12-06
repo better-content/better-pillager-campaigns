@@ -6,9 +6,32 @@
 
 Campaigns now require one bounded 3D route from their fixed departure to the pursued player's position at query start. A safe, entity-ticking stock-band point on that witness becomes the spawn anchor. The server rechecks the witness at insertion; it does not load or generate chunks for route checks. Missing terrain or an exhausted budget does not authorize a spawn. The surface planner, persistent terrain atlas, immediate-anchor search, and their obsolete config knobs are removed. The campaign snapshot schema is unchanged; its retired fields cannot authorize an insertion. The existing live packet safety checks and post-spawn hunt/combat goals still apply.
 
-For a disposable, explored test area, `/campaign force assault` or `/campaign force scout` queues the normal route without waiting for the dispatch timer. It does not instantly insert mobs, bypass regional familiarity, or fabricate a route through unexplored terrain. Use `/campaign status` or `/campaign inspect` to see progress and failures. These source notes do not qualify a packaged JAR or a full-pack session.
+For a disposable, explored test area, `/better_pillager_campaigns force assault` or `/better_pillager_campaigns force scout` queues the normal route without waiting for the dispatch timer. It does not instantly insert mobs, bypass regional familiarity, or fabricate a route through unexplored terrain. Use `/better_pillager_campaigns status` or `/better_pillager_campaigns inspect` to see progress and failures. These source notes do not qualify a packaged JAR or a full-pack session.
 
 After removal of the retired planners, `./gradlew --no-daemon verifyFull` passed all 18 required Forge GameTests and the fast verification lane. The source fixtures cover rejection of a later packet after gate closure and reading a terrain edit from disk after its chunk unloads; neither is a full-pack or process-restart test.
+
+## Fresh normal-world origin regression
+
+The original director used a seeded bearing and distance (512–768 blocks) but did not check whether the departure existed. In three unmodified dedicated-server runs the forced event queued, then failed with `virtual_origin_unknown` and zero members on every seed. Retrying that exact column cannot make missing terrain exist.
+
+At dispatch the adapter now keeps the distant proposal if it has a known standable surface. Otherwise it samples up to 16 loaded columns outside the configured spawn band (default: 88 blocks out in the horizontal max-axis metric), preferring dry, low-relief approaches. These samples are **not** a connectivity proof. If none qualify, the normal live/saved search can still check the original proposal. No chunk ticket, generation, or registry/save-format change. A saved encounter with an unknown, unchanged legacy proposal can reselect before any warning or packet; a known but obstructed route is not moved to the other side of an obstacle. No world reset is needed.
+
+To reproduce one case, use the source repo's Java 17/Forge fixture, e.g.:
+
+```sh
+./gradlew runServer -PcampaignTestSeed=6440612117129005801 -PcampaignTestKind=assault -PacceptMinecraftEula=true
+```
+
+Use `scout` for a scout. Each invocation uses a new `build/seed-probe/<UUID>/` default Overworld with the source-mod runtime dependencies, view/simulation distance 10 and a loopback-only server. The test-only embedded Survival player stands on the nearest dry ground at world spawn, selected before dispatch without inspecting origins or routes. Regional presence is precredited and the real admin force command skips the scheduling wait. Passing requires the **entire first wave** (or entire scout party) to be live and targeting that player. `result.txt` records actual world seed, encounter kind, positions, counts, tick and route failure. This does not test later assault waves, naturally elapsed cadence, a networked client, or an integrated pack.
+
+**Observed source results (Forge 47.4.22, normal generator, no terrain edits):** all 12 distinct randomly selected seeds passed. Six scouts delivered all 3 members within 20 ticks of force; six assaults delivered all 16 planned first-wave members within 60 ticks of force. Every counted mob targeted the fixture player. Local raw results: `build/seed-probe/twelve-v1/<seed>/result.txt` and sibling server logs. `verifyFull` also passed all 18 required flat-fixture GameTests and the fast checks.
+
+| Kind | Seeds (each generated in a fresh server directory) |
+|---|---|
+| Scout | 1540977838235475190, 2569382987901445493, 4780848735586349879, 5847653473647713846, 6734594360079217339, 9221610175027986609 |
+| Assault | 263486038153681541, 4855834438495722103, 590868655075816714, 6440612117129005801, 723533501963108264, 9157227730822757752 |
+
+Do not infer that every player position must produce mobs: an earlier first-packet probe left players at untouched login positions and delivered 8/12. Four did not deliver within the observation window; inspected positions included treetops with no proven ground approach. Those failures are not counted as passes. Admission still fails closed when no route to the actual player can be proved.
 
 ## Primary shipped gameplay promise
 

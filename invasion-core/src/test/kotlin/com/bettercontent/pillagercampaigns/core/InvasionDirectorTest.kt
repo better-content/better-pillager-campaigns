@@ -439,6 +439,26 @@ class InvasionDirectorTest {
         assertEquals(StrategicFrontier.OPEN, expedited.strategicFrontier)
     }
 
+    @Test fun `only an unknown unestablished legacy departure is reselected and still needs proof`() {
+        val spec = InvasionRuntimeSpec.create(rules, roster)
+        val old = InvasionDirector.create(91, spec)
+        old.transition(DirectorFrame(0, commands = listOf(DirectorCommand.Force("player", EncounterKind.ASSAULT, expediteTravel = true))))
+        old.transition(playerFrame(0))
+        val invasion = track(old).invasion!!
+        val target = invasion.routeTarget!!
+        val replacement = target.copy(x = target.x + rules.approachMaximumBlocks + 16)
+        var selections = 0
+        val restored = InvasionDirector.restore(old.snapshot(), spec) { _, _ -> selections++; replacement }
+        fun failure(reason: String) = restored.transition(DirectorFrame(1, players = listOf(observation("player")),
+            strategicRoutes = listOf(StrategicRouteObservation("player", invasion.invasionId, target, 1, emptyList(), reason))))
+        failure("no_virtual_route")
+        assertEquals(invasion.strategicOrigin, track(restored).invasion!!.strategicOrigin)
+        assertTrue(failure("virtual_origin_unknown").effects.none { it.kind == EffectKind.MATERIALIZE })
+        assertEquals(replacement, track(restored).invasion!!.strategicOrigin)
+        failure("virtual_origin_unknown")
+        assertEquals(1, selections)
+    }
+
     @Test fun `completed virtual journey retires after bounded local approach failures`() {
         val timeoutRules = rules.copy(localApproachTimeoutTicks = 40)
         val engine = InvasionDirector.create(80, InvasionRuntimeSpec.create(timeoutRules, roster))

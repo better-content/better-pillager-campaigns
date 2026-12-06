@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 class InvasionDirector private constructor(
     private val state: DirectorSnapshot,
     private val spec: InvasionRuntimeSpec,
+    private val selectDeparture: (BlockPoint, BlockPoint) -> BlockPoint,
 ) {
     fun transition(frame: DirectorFrame): DirectorTransition {
         require(frame.elapsedTicks >= 0L)
@@ -313,6 +314,12 @@ class InvasionDirector private constructor(
             if (observation.route.isEmpty()) {
                 invasion.strategicFrontier = StrategicFrontier.UNKNOWN
                 invasion.lastRouteFailure = observation.failureReason ?: "no_virtual_route"
+                // Recover a pre-fix, never-established random departure. Never move a known
+                // but blocked origin, a campaign that already had an anchor, or a pursuing force.
+                if (observation.failureReason == "virtual_origin_unknown" && invasion.usedAnchors.isEmpty() &&
+                    !invasion.warningIssued && invasion.waves.all { it.queuedMembers == 0 && it.materializedMembers == 0 }) {
+                    initializeVirtualJourney(invasion, track(observation.playerId), reconsiderUnknown = true)
+                }
             } else {
                 invasion.strategicFrontier = StrategicFrontier.OPEN
                 invasion.lastRouteFailure = "none"
@@ -425,8 +432,8 @@ class InvasionDirector private constructor(
         return invasion.scheduledArrivalEligibleTick - track.eligibleTicks <= spec.rules.assaultWarningSurfaceTicks
     }
 
-    private fun initializeVirtualJourney(invasion: InvasionState, track: PlayerPressureTrack) {
-        if (invasion.strategicJourneyTotalMilliBlocks > 0L) return
+    private fun initializeVirtualJourney(invasion: InvasionState, track: PlayerPressureTrack, reconsiderUnknown: Boolean = false) {
+        if (!reconsiderUnknown && invasion.strategicJourneyTotalMilliBlocks > 0L) return
         val target = invasion.routeTarget ?: return
         val random = Random(stableSeed(state.worldSeed, invasion.invasionId, "virtual_origin"))
         val distance = random.nextInt(
@@ -434,12 +441,15 @@ class InvasionDirector private constructor(
             spec.rules.strategicOriginMaximumBlocks + 1,
         )
         val angle = random.nextDouble() * Math.PI * 2.0
-        val origin = BlockPoint(
+        val proposed = BlockPoint(
             target.dimension,
             target.x + (cos(angle) * distance).roundToInt(),
             target.y,
             target.z + (sin(angle) * distance).roundToInt(),
         )
+        if (reconsiderUnknown && invasion.strategicOrigin != proposed) return
+        val origin = selectDeparture(target, proposed)
+        if (reconsiderUnknown && origin == proposed) return
         invasion.strategicOrigin = origin
         invasion.strategicPosition = origin
         invasion.strategicJourneyTotalMilliBlocks = maxOf(
@@ -502,10 +512,11 @@ class InvasionDirector private constructor(
     companion object {
         private val JSON = Json { encodeDefaults = true }
         fun create(worldSeed: Long, spec: InvasionRuntimeSpec) = restore(DirectorSnapshot(worldSeed = worldSeed), spec)
-        fun restore(snapshot: DirectorSnapshot, spec: InvasionRuntimeSpec): InvasionDirector {
+        fun restore(snapshot: DirectorSnapshot, spec: InvasionRuntimeSpec,
+                    selectDeparture: (BlockPoint, BlockPoint) -> BlockPoint = { _, proposed -> proposed }): InvasionDirector {
             spec.requireValid()
             require(snapshot.schemaVersion == DirectorSnapshot.CURRENT_SCHEMA_VERSION)
-            return InvasionDirector(copy(snapshot), copy(spec))
+            return InvasionDirector(copy(snapshot), copy(spec), selectDeparture)
         }
         private fun copy(snapshot: DirectorSnapshot): DirectorSnapshot = JSON.decodeFromString(JSON.encodeToString(snapshot))
         private fun copy(spec: InvasionRuntimeSpec): InvasionRuntimeSpec = JSON.decodeFromString(JSON.encodeToString(spec))
