@@ -130,6 +130,28 @@ repositories {
     }
 }
 
+// 1.1.0 embeds SRG selectors but ships no refmap. Give only its two
+// userdev Mixin configs a mapper so Forge's SRG-to-MCP remapper can run.
+// Keep the mapped classes byte-identical and never package this fixture.
+val pillageMapped by configurations.creating { isTransitive = false }
+val pillageFixture by tasks.registering(Zip::class) {
+    archiveFileName.set("takesapillage-1.1.0-userdev.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("native-fixture"))
+    val configs = listOf("takesapillage.common.mixins.json", "takesapillage.forge.mixins.json")
+    from({ zipTree(pillageMapped.singleFile) }) {
+        filesMatching(configs) {
+            filter { line: String -> if (line == "{") "{\"refmap\":\"takesapillage.userdev.refmap.json\"," else line }
+        }
+    }
+    from("src/nativeFixture/takesapillage.userdev.refmap.json")
+    doFirst {
+        configs.forEach { name ->
+            val config = zipTree(pillageMapped.singleFile).matching { include(name) }.singleFile
+            check(config.readLines().first() == "{" && "refmap" !in (JsonSlurper().parse(config) as Map<*, *>))
+        }
+    }
+}
+
 dependencies {
     implementation(project(":invasion-core"))
     minecraft("net.minecraftforge:forge:$minecraftVersion-$forgeVersion")
@@ -142,7 +164,8 @@ dependencies {
     runtimeOnly(fg.deobf("bettercontent.local:better-deaths-door:1.0.0"))
     compileOnly(fg.deobf("bettercontent.local:better-gameplay-notices:1.0.1"))
     runtimeOnly(fg.deobf("bettercontent.local:better-gameplay-notices:1.0.1"))
-    runtimeOnly(fg.deobf("curse.maven:it-takes-a-pillage-635843:10238575"))
+    pillageMapped(fg.deobf("curse.maven:it-takes-a-pillage-635843:10238575"))
+    runtimeOnly(files(pillageFixture))
     runtimeOnly(fg.deobf("curse.maven:savage-and-ravage-381736:7115735"))
     runtimeOnly(fg.deobf("curse.maven:blueprint-382216:6408581"))
 }
